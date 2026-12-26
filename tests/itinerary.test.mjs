@@ -8,13 +8,19 @@ import {
   boot,
   changeAction,
   createState,
+  escapeHtml,
   formatClock,
   implementAction,
+  loadState,
   nextAction,
   padTime,
+  pageStorage,
   paint,
   parseMainEventTime,
+  registerWorker,
   renderRow,
+  rowIndexFromNode,
+  saveState,
   scheduleHtml,
   startTime,
 } from "../itinerary.js";
@@ -23,7 +29,7 @@ import {
  * @param {Record<string, string>} [values]
  */
 function createDocument(values = {}) {
-  /** @type {Record<string, { value?: string, innerText: string, innerHTML: string }>} */
+  /** @type {Record<string, any>} */
   const fields = {};
   for (const id of [
     "eventName",
@@ -38,6 +44,15 @@ function createDocument(values = {}) {
       value: values[id] ?? "",
       innerText: "",
       innerHTML: "",
+      textContent: "",
+      listeners: {},
+      /**
+       * @param {string} type
+       * @param {(event?: unknown) => void} listener
+       */
+      addEventListener(type, listener) {
+        this.listeners[type] = listener;
+      },
     };
   }
   fields.addEventButton.innerText = "Add Event";
@@ -50,6 +65,25 @@ function createDocument(values = {}) {
      */
     getElementById(id) {
       return fields[id];
+    },
+  };
+}
+
+function createStorage(initial = {}) {
+  /** @type {Record<string, string>} */
+  const data = { ...initial };
+  return {
+    data,
+    /** @param {string} key */
+    getItem(key) {
+      return Object.hasOwn(data, key) ? data[key] : null;
+    },
+    /**
+     * @param {string} key
+     * @param {string} value
+     */
+    setItem(key, value) {
+      data[key] = String(value);
     },
   };
 }
@@ -112,7 +146,6 @@ test("parseMainEventTime keeps the historical hour rules", () => {
     30,
   );
 
-  // 12am is stored as noon, and 12pm rolls to the next midnight.
   assertHourMinute(
     /** @type {Date} */ (parseMainEventTime("12:00 am", notify)),
     12,
@@ -142,18 +175,9 @@ test("a main event and later tasks count backwards from the event", () => {
   assert.equal(state.mainEventName, "Dinner");
   assert.equal(alerts.length, 0);
 
-  assert.equal(
-    addEntry(state, "Travel", "45", () => {}),
-    true,
-  );
-  assert.equal(
-    addEntry(state, "Brush Teeth", "5", () => {}),
-    true,
-  );
-  assert.equal(
-    addEntry(state, "Oops", "soon", () => {}),
-    true,
-  );
+  assert.equal(addEntry(state, "Travel", "45", () => {}), true);
+  assert.equal(addEntry(state, "Brush Teeth", "5", () => {}), true);
+  assert.equal(addEntry(state, "Oops", "soon", () => {}), true);
   assert.equal(Number.isNaN(state.taskMinutes[2]), true);
 
   const main = /** @type {Date} */ (state.mainEventTime);
@@ -171,9 +195,26 @@ test("a main event and later tasks count backwards from the event", () => {
   assert.match(html, /id="row0"/);
   assert.match(html, /id="row1"/);
   assert.match(html, /id="row103"/);
-  assert.match(html, /onclick="implementAction\(0\)"/);
+  assert.match(html, /data-index="0"/);
   assert.match(html, />remove</);
-  assert.equal(html.includes("visibility: hidden"), false);
+  assert.equal(html.includes("row-hidden"), false);
+  assert.equal(html.includes("onclick="), false);
+});
+
+test("escapeHtml keeps typed markup from becoming tags", () => {
+  assert.equal(
+    escapeHtml(`<b a="b">Tom & 'Ann'</b>`),
+    "&lt;b a=&quot;b&quot;&gt;Tom &amp; &#39;Ann&#39;&lt;/b&gt;",
+  );
+  const row = renderRow(
+    `<img src=x onerror=alert(1)>`,
+    new Date(2026, 0, 1, 18, 30, 0),
+    0,
+    "remove",
+    false,
+  );
+  assert.equal(row.includes("<img"), false);
+  assert.match(row, /&lt;img src=x onerror=alert\(1\)&gt;/);
 });
 
 test("failed main-event times do not change the form", () => {
@@ -198,12 +239,13 @@ test("adding an event clears the inputs and rewrites the prompts", () => {
   assert.equal(doc.fields.addEventButton.innerText, "Add Time");
   assert.equal(doc.fields.promtTime.innerText, "How long will it take (min)?");
   assert.match(doc.fields.timeTable.innerHTML, /Dinner/);
-  assert.match(doc.fields.timeTable.innerHTML, /visibility: visible/);
+  assert.equal(doc.fields.timeTable.innerHTML.includes("row-hidden"), false);
 
   doc.fields.eventName.value = "<b>Travel</b>";
   doc.fields.eventTime.value = "45";
   addRow(doc, state, () => {});
-  assert.match(doc.fields.timeTable.innerHTML, /<b>Travel<\/b>/);
+  assert.match(doc.fields.timeTable.innerHTML, /&lt;b&gt;Travel&lt;\/b&gt;/);
+  assert.equal(doc.fields.timeTable.innerHTML.includes("<b>Travel</b>"), false);
 });
 
 test("actions cycle remove, down, up, and the main-event button hides", () => {
@@ -221,19 +263,13 @@ test("actions cycle remove, down, up, and the main-event button hides", () => {
   changeAction(doc, state);
   assert.equal(state.action, "down");
   assert.equal(doc.fields.changeActionButton.innerText, "down");
-  assert.match(
-    doc.fields.timeTable.innerHTML,
-    /id="row101"[^>]*visibility: hidden/,
-  );
+  assert.match(doc.fields.timeTable.innerHTML, /id="row101"[^>]*row-hidden/);
 
   changeAction(doc, state);
   assert.equal(doc.fields.changeActionButton.innerText, "up");
   changeAction(doc, state);
   assert.equal(state.action, "remove");
-  assert.match(
-    doc.fields.timeTable.innerHTML,
-    /id="row101"[^>]*visibility: visible/,
-  );
+  assert.equal(doc.fields.timeTable.innerHTML.includes("row-hidden"), false);
 });
 
 test("rows move until an edge, and the main event does not move", () => {
@@ -300,7 +336,7 @@ test("an empty schedule and a rendered row expose the action label", () => {
     "down",
     true,
   );
-  assert.match(row, /visibility: hidden/);
+  assert.match(row, /row-hidden/);
   assert.match(row, />down</);
 });
 
@@ -318,50 +354,162 @@ test("the clock schedules the next tick in half a second", () => {
       return 1;
     },
   );
-  assert.equal(doc.fields.time.innerHTML, "8:07:06");
+  assert.equal(doc.fields.time.textContent, "8:07:06");
   assert.equal(queued.length, 1);
   queued[0]();
   assert.equal(queued.length, 2);
+});
+
+test("localStorage restore survives a refresh and ignores bad data", () => {
+  const storage = createStorage();
+  const state = createState();
+  addEntry(state, "Dinner", "6:30 pm", () => {});
+  addEntry(state, "Travel", "45", () => {});
+  state.action = "down";
+  saveState(state, storage);
+
+  const restored = loadState(storage);
+  assert.equal(restored.mainEventName, "Dinner");
+  assert.deepEqual(restored.taskNames, ["Travel"]);
+  assert.deepEqual(restored.taskMinutes, [45]);
+  assert.equal(restored.action, "down");
+  assert.equal(
+    /** @type {Date} */ (restored.mainEventTime).getHours(),
+    /** @type {Date} */ (state.mainEventTime).getHours(),
+  );
+
+  assert.deepEqual(loadState(undefined), createState());
+  assert.deepEqual(loadState(createStorage()), createState());
+  assert.deepEqual(
+    loadState(createStorage({ itinerary: "{not json" })),
+    createState(),
+  );
+  assert.deepEqual(
+    loadState(createStorage({ itinerary: JSON.stringify({ mainEventName: 1 }) })),
+    createState(),
+  );
+  assert.deepEqual(
+    loadState(
+      createStorage({
+        itinerary: JSON.stringify({
+          mainEventName: "Dinner",
+          mainEventTime: "nope",
+          taskNames: [],
+          taskMinutes: [],
+          action: "remove",
+        }),
+      }),
+    ),
+    createState(),
+  );
+  assert.deepEqual(
+    loadState(
+      createStorage({
+        itinerary: JSON.stringify({
+          mainEventName: "",
+          mainEventTime: "",
+          taskNames: ["Travel"],
+          taskMinutes: [],
+          action: "remove",
+        }),
+      }),
+    ),
+    createState(),
+  );
+
+  const emptyEvent = loadState(
+    createStorage({
+      itinerary: JSON.stringify({
+        mainEventName: "",
+        mainEventTime: "",
+        taskNames: ["Travel"],
+        taskMinutes: [10],
+        action: "up",
+      }),
+    }),
+  );
+  assert.equal(emptyEvent.mainEventName, "");
+  assert.deepEqual(emptyEvent.taskNames, ["Travel"]);
+  assert.equal(emptyEvent.action, "up");
+
+  saveState(state, undefined);
+  saveState(state, {
+    getItem() {
+      return null;
+    },
+    setItem() {
+      throw new Error("quota");
+    },
+  });
+  assert.deepEqual(
+    loadState({
+      getItem() {
+        throw new Error("blocked");
+      },
+      setItem() {},
+    }),
+    createState(),
+  );
+});
+
+test("pageStorage returns undefined when localStorage is blocked", () => {
+  const descriptor = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
+  Object.defineProperty(globalThis, "localStorage", {
+    configurable: true,
+    get() {
+      throw new Error("blocked");
+    },
+  });
+  try {
+    assert.equal(pageStorage(), undefined);
+  } finally {
+    if (descriptor) {
+      Object.defineProperty(globalThis, "localStorage", descriptor);
+    } else {
+      Reflect.deleteProperty(globalThis, "localStorage");
+    }
+  }
+});
+
+test("row clicks walk up to the data-index button", () => {
+  const button = { dataset: { index: "2" }, parentNode: null };
+  const cell = { dataset: {}, parentNode: button };
+  assert.equal(rowIndexFromNode(cell), 2);
+  assert.equal(rowIndexFromNode({ dataset: {}, parentNode: null }), undefined);
+  assert.equal(rowIndexFromNode(null), undefined);
+});
+
+test("registerWorker ignores missing or failing service workers", () => {
+  registerWorker(undefined);
+  registerWorker({});
+  /** @type {string[]} */
+  const registered = [];
+  registerWorker({
+    serviceWorker: {
+      /** @param {string} script */
+      register(script) {
+        registered.push(script);
+      },
+    },
+  });
+  assert.deepEqual(registered, ["sw.js"]);
+  registerWorker({
+    serviceWorker: {
+      register() {
+        throw new Error("nope");
+      },
+    },
+  });
 });
 
 test("boot wires the page and ignores a document with no form", () => {
   boot();
   boot({ getElementById: () => /** @type {never} */ (null) });
 
+  const storage = createStorage();
   const doc = createDocument({ eventName: "Dinner", eventTime: "nope" });
   /** @type {string[]} */
   const alerts = [];
-  boot(doc, (message) => alerts.push(message));
-
-  /**
-   * @type {{
-   *   addRow: () => void,
-   *   changeAction: () => void,
-   *   implementAction: (index: number) => void,
-   *   startTime: () => void,
-   * }}
-   */
-  const page = /** @type {any} */ (globalThis);
-  page.addRow();
-  assert.deepEqual(alerts, ["incorrect time format"]);
-
-  doc.fields.eventTime.value = "6:30 pm";
-  page.addRow();
-  assert.equal(doc.fields.addEventButton.innerText, "Add Time");
-
-  page.changeAction();
-  assert.equal(doc.fields.changeActionButton.innerText, "down");
-  page.changeAction();
-  page.changeAction();
-  assert.equal(doc.fields.changeActionButton.innerText, "remove");
-
-  doc.fields.eventName.value = "Travel";
-  doc.fields.eventTime.value = "15";
-  page.addRow();
-  page.implementAction(0);
-  assert.match(doc.fields.timeTable.innerHTML, /Dinner/);
-  assert.equal(doc.fields.timeTable.innerHTML.includes("Travel"), false);
-
   /** @type {Array<() => void>} */
   const queued = [];
   const original = globalThis.setTimeout;
@@ -378,28 +526,72 @@ test("boot wires the page and ignores a document with no form", () => {
     }
   );
   try {
-    page.startTime();
+    boot(doc, (message) => alerts.push(message), storage);
+    doc.fields.addEventButton.listeners.click();
+    assert.deepEqual(alerts, ["incorrect time format"]);
+
+    doc.fields.eventTime.value = "6:30 pm";
+    doc.fields.addEventButton.listeners.click();
+    assert.equal(doc.fields.addEventButton.innerText, "Add Time");
+
+    doc.fields.changeActionButton.listeners.click();
+    assert.equal(doc.fields.changeActionButton.innerText, "down");
+    doc.fields.changeActionButton.listeners.click();
+    doc.fields.changeActionButton.listeners.click();
+    assert.equal(doc.fields.changeActionButton.innerText, "remove");
+
+    doc.fields.eventName.value = "Travel";
+    doc.fields.eventTime.value = "15";
+    doc.fields.addEventButton.listeners.click();
+    doc.fields.timeTable.listeners.click({
+      target: { dataset: { index: "0" }, parentNode: null },
+    });
+    assert.match(doc.fields.timeTable.innerHTML, /Dinner/);
+    assert.equal(doc.fields.timeTable.innerHTML.includes("Travel"), false);
+
+    doc.fields.timeTable.listeners.click({ target: { dataset: {} } });
+    assert.equal(queued.length, 1);
+    assert.match(doc.fields.time.textContent, /^\d{1,2}:\d{2}:\d{2}$/);
+    assert.equal(JSON.parse(storage.data.itinerary).mainEventName, "Dinner");
+
+    const restoredDoc = createDocument();
+    boot(restoredDoc, () => {}, storage);
+    assert.match(restoredDoc.fields.timeTable.innerHTML, /Dinner/);
   } finally {
     globalThis.setTimeout = original;
   }
-  assert.equal(queued.length, 1);
-  assert.match(doc.fields.time.innerHTML, /^\d{1,2}:\d{2}:\d{2}$/);
 
   const quiet = createDocument();
-  boot(quiet);
-  page.changeAction();
+  const originalTimeout = globalThis.setTimeout;
+  globalThis.setTimeout = /** @type {typeof setTimeout} */ (
+    /** @type {unknown} */ (() => 0)
+  );
+  try {
+    boot(quiet);
+    quiet.fields.changeActionButton.listeners.click();
+  } finally {
+    globalThis.setTimeout = originalTimeout;
+  }
   assert.equal(quiet.fields.changeActionButton.innerText, "down");
 });
 
-test("the pages keep the existing URLs", () => {
+test("the pages keep the existing URLs and a strict CSP", () => {
   const page = readFileSync("itinerary.html", "utf8");
   const index = readFileSync("index.html", "utf8");
+  const worker = readFileSync("sw.js", "utf8");
+  const manifest = readFileSync("manifest.webmanifest", "utf8");
   assert.match(page, /assets\/ceruleanBootswatch\.min\.css/);
   assert.match(page, /src="itinerary\.js"/);
   assert.match(page, /id="promtTime"/);
-  assert.match(
-    index,
-    /https:\/\/www\.clickthisnick\.com\/itinerary\/README\.md/,
-  );
-  assert.match(index, /# README/);
+  assert.match(page, /charset="UTF-8"/);
+  assert.match(page, /Content-Security-Policy/);
+  assert.equal(page.includes("unsafe-inline"), false);
+  assert.equal(page.includes("onclick="), false);
+  assert.equal(page.includes("onload="), false);
+  assert.match(page, /manifest\.webmanifest/);
+  assert.match(index, /url=itinerary\.html/);
+  assert.equal(index.includes("target=\"_blank\""), false);
+  assert.equal(index.includes("# README"), false);
+  assert.match(worker, /itinerary\.html/);
+  assert.match(manifest, /"start_url":"\.\/itinerary\.html"/);
 });

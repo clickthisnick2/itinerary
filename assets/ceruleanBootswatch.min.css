@@ -266,3 +266,7 @@ table th[class*="col-"] {
   background-color: #a80026;
   border-color: #80001c;
 }
+
+.row-hidden {
+  visibility: hidden;
+}

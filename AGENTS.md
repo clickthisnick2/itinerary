@@ -26,7 +26,7 @@ npm run check:fast
 - Every bug fix gets a test.
 - Never lower the coverage floor or the size budget.
 - Don't make visible UI changes unless asked.
-- Keep existing URLs working: `index.html`, `itinerary.html`, `itinerary.js`, `assets/ceruleanBootswatch.min.css`, and the README link on the index page.
+- Keep existing URLs working: `index.html`, `itinerary.html`, `itinerary.js`, and `assets/ceruleanBootswatch.min.css`. `index.html` redirects to `itinerary.html`.
 
 ## Why these tools are here
 
@@ -44,6 +44,6 @@ Dev-only. None of them are sent to the browser.
 
 Dependabot groups npm, pip, and GitHub Actions version updates and security updates. npm updates run monthly; pip and GitHub Actions updates run weekly.
 
-The coverage floor is the `--test-coverage-*` flags on `test:ci` in `package.json`. The size budget is `maxBytes` in `size-budget.json`.
+The coverage floor is the `--test-coverage-*` flags on `test:ci` in `package.json`. The size budget is `maxBytes` in `size-budget.json`. It counts the page files plus `sw.js` and `manifest.webmanifest`.
 
 Branch protection cannot be set from this repo's workflow. Require the `check` job on `master` in the repository settings.

@@ -1,4 +1,4 @@
 {
-  "maxBytes": 16000,
-  "note": "Raw bytes of index.html, itinerary.html, itinerary.js, and assets/ceruleanBootswatch.min.css. Raise this only when a feature needs the bytes."
+  "maxBytes": 17000,
+  "note": "Raw bytes of index.html, itinerary.html, itinerary.js, assets/ceruleanBootswatch.min.css, sw.js, and manifest.webmanifest. Raised from 16000 because XSS escaping, guarded localStorage, CSP, and a tiny offline worker need the extra bytes. PR #14 system fonts are not on upstream/master, so the Google Fonts import stays."
 }
