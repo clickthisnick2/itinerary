@@ -1,0 +1,26 @@
+{
+  "name": "itinerary",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Itinerary to better prepare for events.",
+  "type": "module",
+  "license": "Apache-2.0",
+  "scripts": {
+    "check": "npm run lint && npm run typecheck && npm run spell && npm run actions && npm run test:ci && npm run size",
+    "check:fast": "npm run lint && npm run typecheck && npm run spell && npm run test:ci && npm run size",
+    "lint": "eslint .",
+    "typecheck": "tsc --noEmit",
+    "spell": "node scripts/codespell.js",
+    "actions": "node scripts/actionlint.js",
+    "test": "node --test tests/*.test.mjs",
+    "test:ci": "node --test --experimental-test-coverage --test-coverage-include=itinerary.js --test-coverage-lines=100 --test-coverage-branches=97 --test-coverage-functions=100 tests/*.test.mjs",
+    "size": "node scripts/size-budget.js"
+  },
+  "devDependencies": {
+    "@eslint/js": "^10.0.1",
+    "@types/node": "^26.6.11",
+    "eslint": "^10.16.0",
+    "globals": "^17.15.0",
+    "typescript": "^7.0.2"
+  }
+}

@@ -1,0 +1,4 @@
+{
+  "maxBytes": 21700,
+  "note": "Raw bytes of index.html, itinerary.html, itinerary.js, sw.js, manifest.webmanifest, and assets/ceruleanBootswatch.min.css. Raised from 16000 because CSP-safe DOM rendering, localStorage restore, and the offline worker/manifest need the extra bytes."
+}
